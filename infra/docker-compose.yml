@@ -1,0 +1,74 @@
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: aurion-jaeger
+    ports:
+      - "${JAEGER_UI_PORT:-16686}:16686"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks: [default]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: aurion-prometheus
+    command: --config.file=/etc/prometheus/prometheus.yml --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9091}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks: [default]
+    depends_on: [gateway, users, orders]
+
+  gateway:
+    build: ../services/gateway
+    container_name: aurion-gateway
+    environment:
+      - PORT=${GATEWAY_PORT:-8080}
+      - NODE_ENV=${NODE_ENV}
+      - SERVICE_NAME=gateway
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}
+      - JAEGER_API=http://jaeger:16686/api
+      - PROM_BASE=http://prometheus:9090
+      - USERS_URL=http://users:${USERS_PORT:-3001}
+      - ORDERS_URL=http://orders:${ORDERS_PORT:-3002}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    networks: [default]
+    depends_on: [jaeger]
+
+  users:
+    build: ../services/users
+    container_name: aurion-users
+    environment:
+      - PORT=${USERS_PORT:-3001}
+      - NODE_ENV=${NODE_ENV}
+      - SERVICE_NAME=users
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}
+    networks: [default]
+    depends_on: [jaeger]
+
+  orders:
+    build: ../services/orders
+    container_name: aurion-orders
+    environment:
+      - PORT=${ORDERS_PORT:-3002}
+      - NODE_ENV=${NODE_ENV}
+      - SERVICE_NAME=orders
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}
+    networks: [default]
+    depends_on: [jaeger]
+
+  web:
+    build: ../web
+    container_name: aurion-web
+    environment:
+      - VITE_API_BASE=http://localhost:${GATEWAY_PORT:-8080}
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+    networks: [default]
+    depends_on: [gateway, users, orders, prometheus, jaeger]
+
+networks:
+  default: {}
